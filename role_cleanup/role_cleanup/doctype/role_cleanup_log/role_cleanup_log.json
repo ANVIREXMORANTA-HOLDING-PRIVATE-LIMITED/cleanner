@@ -1,0 +1,23 @@
+{
+  "doctype":"DocType",
+  "name":"Role Cleanup Log",
+  "module":"Role Cleanup",
+  "autoname":"hash",
+  "title_field":"role",
+  "search_fields":"app_name,role,status",
+  "fields":[
+    {"fieldname":"app_name","label":"App","fieldtype":"Data","reqd":1,"in_list_view":1,"in_standard_filter":1},
+    {"fieldname":"role","label":"Role","fieldtype":"Data","reqd":1,"in_list_view":1},
+    {"fieldname":"status","label":"Status","fieldtype":"Select","options":"Would Delete\nDeleted\nSkipped\nFailed","reqd":1,"in_list_view":1,"in_standard_filter":1},
+    {"fieldname":"reason","label":"Reason","fieldtype":"Small Text"},
+    {"fieldname":"details","label":"Reference Details","fieldtype":"Code","options":"JSON"},
+    {"fieldname":"dry_run","label":"Dry Run","fieldtype":"Check","default":"0"},
+    {"fieldname":"executed_by","label":"Executed By","fieldtype":"Data"},
+    {"fieldname":"executed_on","label":"Executed On","fieldtype":"Datetime"}
+  ],
+  "permissions":[{"role":"System Manager","read":1}],
+  "sort_field":"creation",
+  "sort_order":"DESC",
+  "istable":0,
+  "engine":"InnoDB"
+}
