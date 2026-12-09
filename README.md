@@ -1,45 +1,57 @@
-# ERPNext Role Cleanup
+# Role Cleaner for ERPNext v16
 
-Standalone Frappe app for tracking app-owned roles and safely cleaning orphaned roles when another app is uninstalled. Target: Frappe / ERPNext v16. Package: `role_cleanup`.
+Role Cleaner helps administrators review existing ERPNext roles and remove selected roles directly, without first registering them to an owning app.
 
-## Features
-- Explicit ownership registry; no guessing from role names.
-- Desk dashboard to register roles, preview cleanup and review audit logs.
-- Frappe `before_app_uninstall` lifecycle hook.
-- Scans database-backed DocType Link fields targeting Role.
-- Deletes through normal Frappe document validation (never force-deletes).
-- Audit records for deleted, skipped and failed candidates.
-- Dry-run preview; no scheduled blanket deletion.
+## Direct role cleanup
 
-## Ownership is explicit
-Frappe Role records do not have a universal owning-app field. Register each app-owned role in **Role Cleanup Ownership** or call `role_cleanup.api.register_role(role, app_name)`. Existing roles need one-time registration. Unregistered roles are never considered.
+1. Install the app and run migrations.
+2. Create or assign the **Role Cleanup Admin** role to trusted administrators (System Manager also has access).
+3. Open **Role Cleanup Dashboard** from the Awesome Bar.
+4. Search and select existing roles, then choose **Preview selected**.
+5. Review the safety results. Roles assigned to users or referenced by database Link fields are blocked.
+6. Choose **Delete selected** and type `DELETE` to confirm. Only roles that pass the checks are eligible.
 
-## Install
+The dashboard shows detected user assignments and Link-field references. Deletions use Frappe's normal document deletion validation and are recorded in **Role Cleanup Log**.
+
+## Safety notes
+
+- Built-in and administrative roles are protected from direct deletion.
+- Roles assigned to users or referenced through database Link fields are blocked.
+- Frappe's own delete validations remain enabled.
+- The scanner cannot discover every reference embedded in custom Python/JavaScript, raw SQL, JSON text, external integrations, or application-specific logic.
+- Back up your site and test on staging before cleanup. Review custom app code and integrations before deleting roles.
+
+## Installation
+
 ```bash
-bench get-app https://github.com/ANVIREXMORANTA-HOLDING-PRIVATE-LIMITED/cleanner --branch feature/erpnext-v16-role-cleanup
+bench get-app https://github.com/ANVIREXMORANTA-HOLDING-PRIVATE-LIMITED/cleanner --branch feature/direct-role-cleanup-manager
 bench --site your-site-name install-app role_cleanup
 bench --site your-site-name migrate
 ```
 
-## Register a role from the owning app
-```python
-from role_cleanup.api import register_role
-register_role("Stock Reconciliation Operator", "my_stock_extension")
+## Permissions
+
+The app creates a **Role Cleanup Admin** role during installation. Assign it only to trusted users. System Managers can also access the manager. If the role was not created automatically on an existing installation, run:
+
+```bash
+bench --site your-site-name console
 ```
-Call after creating the Role. The app name must match Frappe's uninstall app slug. System Manager permission is required for the whitelisted API.
 
-## Uninstall behavior
-When Frappe uninstalls another app, the `before_app_uninstall` hook receives its app name. Only active ownership records for that exact app are considered. Link-field references to Role block deletion. Frappe's own `frappe.delete_doc` validations remain enabled. Ownership is removed only after successful role deletion.
+Then:
 
-## Reference detection limits
-Generic scanning cannot find role names embedded in arbitrary Python/JavaScript, raw SQL, JSON text, external integrations, or custom logic without Link fields. Review custom app code and test on staging. Metadata/database scan errors fail closed.
+```python
+import frappe
+if not frappe.db.exists("Role", "Role Cleanup Admin"):
+    frappe.get_doc({"doctype": "Role", "role_name": "Role Cleanup Admin", "desk_access": 1}).insert(ignore_permissions=True)
+frappe.db.commit()
+```
 
-## Manual use
-Open **Role Cleanup Dashboard** as System Manager. Preview never deletes. Manual destructive cleanup is blocked while the owning app is still installed; normal uninstall is the supported automatic path.
+## Automated app-uninstall cleanup
+
+The original ownership-based workflow remains available for apps that explicitly register their own roles. Direct manual cleanup is available independently through the dashboard.
 
 ## Tests
+
 ```bash
 bench --site your-site-name run-tests --app role_cleanup
 ```
-
-Back up the site and test on staging before production uninstalls.

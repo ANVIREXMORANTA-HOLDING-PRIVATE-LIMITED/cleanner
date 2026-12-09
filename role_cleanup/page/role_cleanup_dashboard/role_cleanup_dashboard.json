@@ -1,9 +1,16 @@
 {
-  "doctype":"Page",
-  "name":"role-cleanup-dashboard",
-  "page_name":"role-cleanup-dashboard",
-  "title":"Role Cleanup Dashboard",
-  "module":"Role Cleanup",
-  "standard":"Yes",
-  "roles":[{"role":"System Manager"}]
+  "doctype": "Page",
+  "name": "role-cleanup-dashboard",
+  "page_name": "role-cleanup-dashboard",
+  "title": "Role Cleanup Dashboard",
+  "module": "Role Cleanup",
+  "standard": "Yes",
+  "roles": [
+    {
+      "role": "System Manager"
+    },
+    {
+      "role": "Role Cleanup Admin"
+    }
+  ]
 }
