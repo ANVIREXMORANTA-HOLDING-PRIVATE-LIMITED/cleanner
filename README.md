@@ -1,57 +1,34 @@
 # Role Cleaner for ERPNext v16
 
-Role Cleaner helps administrators review existing ERPNext roles and remove selected roles directly, without first registering them to an owning app.
+A standalone Frappe app for reviewing, auditing, and safely cleaning up roles.
 
-## Direct role cleanup
+## Role Cleaner workspace
+After installation, open the **Role Cleaner** workspace from Desk. Use its **Role Cleanup Manager** entry to open the dashboard. The dashboard includes role inventory, usage indicators, filters, multi-select, preview, explicit delete confirmation, and recent audit activity.
 
-1. Install the app and run migrations.
-2. Create or assign the **Role Cleanup Admin** role to trusted administrators (System Manager also has access).
-3. Open **Role Cleanup Dashboard** from the Awesome Bar.
-4. Search and select existing roles, then choose **Preview selected**.
-5. Review the safety results. Roles assigned to users or referenced by database Link fields are blocked.
-6. Choose **Delete selected** and type `DELETE` to confirm. Only roles that pass the checks are eligible.
+## Direct cleanup
+1. Assign **Role Cleanup Admin** to trusted administrators (System Manager also has access).
+2. Open **Role Cleaner** from Desk.
+3. Open **Role Cleanup Manager**.
+4. Search and select roles. Use **Preview selected** before deletion.
+5. Select **Delete eligible**, review the confirmation, and type `DELETE`.
+6. Review results in **Cleanup Audit Log**.
 
-The dashboard shows detected user assignments and Link-field references. Deletions use Frappe's normal document deletion validation and are recorded in **Role Cleanup Log**.
+The server rechecks usage immediately before deletion. Roles assigned to users, referenced by database Link fields, registered to an owning app, or protected as system/admin roles are not eligible. Deletions use Frappe's normal document deletion validations and are audited.
 
-## Safety notes
-
-- Built-in and administrative roles are protected from direct deletion.
-- Roles assigned to users or referenced through database Link fields are blocked.
-- Frappe's own delete validations remain enabled.
-- The scanner cannot discover every reference embedded in custom Python/JavaScript, raw SQL, JSON text, external integrations, or application-specific logic.
-- Back up your site and test on staging before cleanup. Review custom app code and integrations before deleting roles.
+## Safety limits
+Database Link scanning cannot detect references embedded in arbitrary Python/JavaScript, raw SQL, free-text/JSON fields, external integrations, or custom app logic. A role that appears unused may still be required by code. Back up the site, inspect custom apps, and test on staging before production cleanup.
 
 ## Installation
-
 ```bash
-bench get-app https://github.com/ANVIREXMORANTA-HOLDING-PRIVATE-LIMITED/cleanner --branch feature/direct-role-cleanup-manager
+bench get-app https://github.com/ANVIREXMORANTA-HOLDING-PRIVATE-LIMITED/cleanner
 bench --site your-site-name install-app role_cleanup
 bench --site your-site-name migrate
 ```
 
-## Permissions
-
-The app creates a **Role Cleanup Admin** role during installation. Assign it only to trusted users. System Managers can also access the manager. If the role was not created automatically on an existing installation, run:
-
-```bash
-bench --site your-site-name console
-```
-
-Then:
-
-```python
-import frappe
-if not frappe.db.exists("Role", "Role Cleanup Admin"):
-    frappe.get_doc({"doctype": "Role", "role_name": "Role Cleanup Admin", "desk_access": 1}).insert(ignore_permissions=True)
-frappe.db.commit()
-```
-
-## Automated app-uninstall cleanup
-
-The original ownership-based workflow remains available for apps that explicitly register their own roles. Direct manual cleanup is available independently through the dashboard.
+## App-owned roles
+For roles owned by another app, register them explicitly with `role_cleanup.api.register_role(role, app_name)`. The existing `before_app_uninstall` hook handles only roles registered to the app being uninstalled. Manual cleanup and app-uninstall cleanup are separate workflows.
 
 ## Tests
-
 ```bash
 bench --site your-site-name run-tests --app role_cleanup
 ```

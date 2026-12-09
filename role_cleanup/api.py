@@ -6,11 +6,13 @@ from frappe.utils import now_datetime
 OWNERSHIP = "Role Cleanup Ownership"
 LOG = "Role Cleanup Log"
 INTERNAL_DOCTYPES = {OWNERSHIP, LOG}
+PROTECTED_ROLES = {"All", "Guest", "Administrator", "Desk User", "System Manager", "Website Manager", "Workspace Manager", "Role Cleanup Admin"}
+MAX_SELECTED_ROLES = 100
 
 
 def _require_manager():
     if frappe.session.user == "Guest" or not (frappe.has_role("System Manager") or frappe.has_role("Role Cleanup Admin")):
-        frappe.throw("Only System Managers can manage role cleanup.", frappe.PermissionError)
+        frappe.throw("You need the System Manager or Role Cleanup Admin role to use Role Cleaner.", frappe.PermissionError)
 
 
 @frappe.whitelist()
@@ -78,10 +80,12 @@ def _process(app_name: str, dry_run: bool):
             continue
         try:
             refs = _find_role_references(role)
-            if refs:
-                reason = "Role is referenced by one or more DocTypes."
-                _log(app_name, role, "Skipped", reason, refs, dry_run)
-                results.append({"role": role, "status": "Skipped", "reason": reason, "references": refs})
+            users = frappe.db.count("Has Role", {"role": role})
+            if refs or users:
+                reason = "Role is assigned to users or referenced by one or more DocTypes."
+                _log(app_name, role, "Skipped", reason, {"users": users, "references": refs}, dry_run)
+                results.append({"role": role, "status": "Skipped", "reason": reason,
+                                "assigned_users": users, "references": refs})
                 continue
             if dry_run:
                 _log(app_name, role, "Would Delete", "No Link-field references found.", dry_run=True)
@@ -141,77 +145,139 @@ def cleanup_during_uninstall(app_name: str):
     )
 
 
+def _parse_roles(roles):
+    if isinstance(roles, str):
+        try:
+            roles = json.loads(roles)
+        except (TypeError, ValueError):
+            frappe.throw("Invalid role selection.")
+    if not isinstance(roles, list):
+        frappe.throw("Select one or more roles.")
+    cleaned = []
+    for role in roles:
+        if not isinstance(role, str) or not role.strip():
+            frappe.throw("Invalid role selection.")
+        role = role.strip()
+        if role not in cleaned:
+            cleaned.append(role)
+    if not cleaned or len(cleaned) > MAX_SELECTED_ROLES:
+        frappe.throw(f"Select between 1 and {MAX_SELECTED_ROLES} roles.")
+    return cleaned
+
+
+def _role_usage(role_name):
+    return {
+        "assigned_users": frappe.db.count("Has Role", {"role": role_name}),
+        "references": _find_role_references(role_name),
+        "ownership": frappe.db.get_value(
+            OWNERSHIP, {"role": role_name, "is_active": 1}, ["app_name", "name"], as_dict=True
+        ),
+    }
+
+
 @frappe.whitelist()
 def get_roles():
-    """Return selectable non-standard roles for the direct cleanup manager."""
     _require_manager()
     roles = frappe.get_all(
-        "Role",
-        filters={"name": ["not in", ["All", "Guest", "Administrator", "Desk User", "System Manager"]]},
-        fields=["name", "desk_access"],
-        order_by="name asc",
+        "Role", filters={"name": ["not in", sorted(PROTECTED_ROLES)]},
+        fields=["name", "desk_access"], order_by="name asc", limit_page_length=1000,
     )
     for item in roles:
-        item["assigned_users"] = frappe.db.count("Has Role", {"role": item.name})
-        item["references"] = _find_role_references(item.name)
-        item["reference_count"] = len(item["references"])
+        usage = _role_usage(item.name)
+        item["assigned_users"] = usage["assigned_users"]
+        item["references"] = usage["references"]
+        item["reference_count"] = len(usage["references"])
+        item["owned_by_app"] = usage["ownership"].app_name if usage["ownership"] else ""
+        item["is_blocked"] = bool(item["assigned_users"] or item["reference_count"] or item["owned_by_app"])
     return roles
 
 
 @frappe.whitelist()
-def preview_selected_roles(roles):
-    """Dry-run preview for explicitly selected existing roles."""
+def get_dashboard_summary():
     _require_manager()
-    if isinstance(roles, str):
-        roles = json.loads(roles)
-    if not isinstance(roles, list) or not roles:
-        frappe.throw("Select at least one role.")
+    recent_logs = frappe.get_all(
+        LOG, fields=["role", "app_name", "status", "executed_by", "executed_on"],
+        order_by="executed_on desc", limit_page_length=8,
+    )
+    return {
+        "total_roles": frappe.db.count("Role"),
+        "recent_logs": recent_logs,
+    }
+
+
+@frappe.whitelist()
+def preview_selected_roles(roles):
+    _require_manager()
+    selected = _parse_roles(roles)
     results = []
-    for role in dict.fromkeys(roles):
+    for role in selected:
+        if role in PROTECTED_ROLES:
+            results.append({"role": role, "status": "Blocked", "reason": "Protected system or administration role."})
+            continue
         if not frappe.db.exists("Role", role):
             results.append({"role": role, "status": "Skipped", "reason": "Role does not exist."})
             continue
-        refs = _find_role_references(role)
-        users = frappe.db.count("Has Role", {"role": role})
-        if refs or users:
-            results.append({"role": role, "status": "Blocked", "reason": "Role is still in use.",
-                            "assigned_users": users, "references": refs})
-        else:
-            results.append({"role": role, "status": "Ready", "reason": "No user assignments or Link-field references found."})
+        usage = _role_usage(role)
+        reasons = []
+        if usage["assigned_users"]:
+            reasons.append(f"Assigned to {usage['assigned_users']} user(s)")
+        if usage["references"]:
+            reasons.append(f"Referenced by {len(usage['references'])} Link field(s)")
+        if usage["ownership"]:
+            reasons.append(f"Registered to app {usage['ownership'].app_name}")
+        results.append({
+            "role": role, "status": "Blocked" if reasons else "Ready",
+            "reason": "; ".join(reasons) if reasons else "No detected assignments or Link-field references.",
+            **usage,
+        })
     return results
 
 
 @frappe.whitelist()
 def cleanup_selected_roles(roles, confirm: int = 0):
-    """Delete explicitly selected roles after rechecking all known references."""
     _require_manager()
-    if isinstance(roles, str):
-        roles = json.loads(roles)
-    if not isinstance(roles, list) or not roles or not int(confirm):
-        frappe.throw("Select roles and confirm the cleanup operation.")
+    selected = _parse_roles(roles)
+    if not int(confirm):
+        frappe.throw("Explicit confirmation is required.")
     results = []
-    protected = {"All", "Guest", "Administrator", "Desk User", "System Manager", "Role Cleanup Admin"}
-    for role in dict.fromkeys(roles):
-        if role in protected:
-            results.append({"role": role, "status": "Blocked", "reason": "This is a protected system/admin role."})
+    for role in selected:
+        if role in PROTECTED_ROLES:
+            results.append({"role": role, "status": "Blocked", "reason": "Protected system or administration role."})
             continue
         if not frappe.db.exists("Role", role):
             results.append({"role": role, "status": "Skipped", "reason": "Role does not exist."})
             continue
         try:
-            refs = _find_role_references(role)
-            users = frappe.db.count("Has Role", {"role": role})
-            if refs or users:
-                results.append({"role": role, "status": "Blocked", "reason": "Role is still in use.",
-                                "assigned_users": users, "references": refs})
-                _log("manual", role, "Skipped", "Role is still in use.", {"users": users, "references": refs})
+            usage = _role_usage(role)
+            reasons = []
+            if usage["assigned_users"]:
+                reasons.append(f"Assigned to {usage['assigned_users']} user(s)")
+            if usage["references"]:
+                reasons.append(f"Referenced by {len(usage['references'])} Link field(s)")
+            if usage["ownership"]:
+                reasons.append(f"Registered to app {usage['ownership'].app_name}")
+            if reasons:
+                reason = "; ".join(reasons)
+                _log("manual", role, "Skipped", reason, usage)
+                results.append({"role": role, "status": "Blocked", "reason": reason})
                 continue
-            frappe.delete_doc("Role", role, ignore_permissions=True)
-            _log("manual", role, "Deleted", "Role deleted by Role Cleanup Manager.")
+            savepoint = "role_cleanup_manual"
+            frappe.db.savepoint(savepoint)
+            try:
+                frappe.delete_doc("Role", role, ignore_permissions=True)
+                _log("manual", role, "Deleted", "Role deleted by Role Cleanup Manager.")
+            except Exception:
+                frappe.db.rollback(save_point=savepoint)
+                raise
             results.append({"role": role, "status": "Deleted", "reason": "Role deleted successfully."})
         except Exception:
             error = frappe.get_traceback()
             frappe.log_error(title=f"Manual role cleanup failed: {role}", message=error)
-            results.append({"role": role, "status": "Failed", "reason": "Frappe blocked deletion or an error occurred."})
-            _log("manual", role, "Failed", "Frappe blocked deletion or an error occurred.", {"error": error[-2500:]})
+            try:
+                _log("manual", role, "Failed", "Frappe blocked deletion or a safety check failed.",
+                     {"error": error[-2500:]})
+            except Exception:
+                frappe.log_error(title=f"Role cleanup audit failed: {role}", message=frappe.get_traceback())
+            results.append({"role": role, "status": "Failed",
+                            "reason": "Frappe blocked deletion or a safety check failed."})
     return results

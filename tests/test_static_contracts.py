@@ -15,10 +15,10 @@ class TestRoleCleanupContracts(unittest.TestCase):
         hooks = (ROOT / "role_cleanup/hooks.py").read_text(encoding="utf-8")
         self.assertIn("before_app_uninstall", hooks)
         self.assertIn("role_cleanup.uninstall.before_app_uninstall", hooks)
+        self.assertIn("after_migrate", hooks)
 
     def test_ownership_requires_explicit_role_link(self):
-        path = ROOT / "role_cleanup/role_cleanup/doctype/role_cleanup_ownership/role_cleanup_ownership.json"
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads((ROOT / "role_cleanup/role_cleanup/doctype/role_cleanup_ownership/role_cleanup_ownership.json").read_text(encoding="utf-8"))
         fields = {f["fieldname"]: f for f in data["fields"]}
         self.assertEqual(fields["role"]["fieldtype"], "Link")
         self.assertEqual(fields["role"]["options"], "Role")
@@ -28,6 +28,24 @@ class TestRoleCleanupContracts(unittest.TestCase):
         api = (ROOT / "role_cleanup/api.py").read_text(encoding="utf-8")
         self.assertIn('frappe.delete_doc("Role", role, ignore_permissions=True)', api)
         self.assertNotIn(", force=True)", api)
+
+    def test_manual_cleanup_rechecks_assignments_and_ownership(self):
+        api = (ROOT / "role_cleanup/api.py").read_text(encoding="utf-8")
+        self.assertIn('frappe.db.count("Has Role", {"role": role_name})', api)
+        self.assertIn("PROTECTED_ROLES", api)
+        self.assertIn('savepoint = "role_cleanup_manual"', api)
+        self.assertIn("frappe.db.rollback(save_point=savepoint)", api)
+
+    def test_workspace_and_page_are_wired(self):
+        workspace = json.loads((ROOT / "role_cleanup/role_cleanup/workspace/role_cleaner/role_cleaner.json").read_text(encoding="utf-8"))
+        self.assertEqual(workspace["doctype"], "Workspace")
+        self.assertIn("Role Cleanup Manager", [item["label"] for item in workspace["sidebar_items"]])
+        page = json.loads((ROOT / "role_cleanup/page/role_cleanup_dashboard/role_cleanup_dashboard.json").read_text(encoding="utf-8"))
+        self.assertEqual(page["page_name"], "role-cleanup-dashboard")
+        js = (ROOT / "role_cleanup/public/js/role_cleanup_dashboard.js").read_text(encoding="utf-8")
+        self.assertIn("cleanup_selected_roles", js)
+        self.assertIn("preview_selected_roles", js)
+        self.assertIn("btn-delete", js)
 
     def test_manual_cleanup_requires_uninstalled_app(self):
         api = (ROOT / "role_cleanup/api.py").read_text(encoding="utf-8")

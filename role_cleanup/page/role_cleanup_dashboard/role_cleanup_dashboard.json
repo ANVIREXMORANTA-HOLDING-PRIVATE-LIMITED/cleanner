@@ -2,7 +2,7 @@
   "doctype": "Page",
   "name": "role-cleanup-dashboard",
   "page_name": "role-cleanup-dashboard",
-  "title": "Role Cleanup Dashboard",
+  "title": "Role Cleaner",
   "module": "Role Cleanup",
   "standard": "Yes",
   "roles": [
