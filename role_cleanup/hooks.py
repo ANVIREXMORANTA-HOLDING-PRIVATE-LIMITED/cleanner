@@ -11,3 +11,5 @@ before_app_uninstall = "role_cleanup.uninstall.before_app_uninstall"
 page_js = {
     "role-cleanup-dashboard": "public/js/role_cleanup_dashboard.js",
 }
+
+after_install = "role_cleanup.install.after_install"

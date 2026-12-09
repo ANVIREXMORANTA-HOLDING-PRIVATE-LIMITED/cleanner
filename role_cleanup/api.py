@@ -9,7 +9,7 @@ INTERNAL_DOCTYPES = {OWNERSHIP, LOG}
 
 
 def _require_manager():
-    if frappe.session.user == "Guest" or not frappe.has_role("System Manager"):
+    if frappe.session.user == "Guest" or not (frappe.has_role("System Manager") or frappe.has_role("Role Cleanup Admin")):
         frappe.throw("Only System Managers can manage role cleanup.", frappe.PermissionError)
 
 
@@ -139,3 +139,79 @@ def cleanup_during_uninstall(app_name: str):
     frappe.logger("role_cleanup").info(
         "Uninstall cleanup for %s: %s", app_name, json.dumps(results, default=str)
     )
+
+
+@frappe.whitelist()
+def get_roles():
+    """Return selectable non-standard roles for the direct cleanup manager."""
+    _require_manager()
+    roles = frappe.get_all(
+        "Role",
+        filters={"name": ["not in", ["All", "Guest", "Administrator", "Desk User", "System Manager"]]},
+        fields=["name", "desk_access"],
+        order_by="name asc",
+    )
+    for item in roles:
+        item["assigned_users"] = frappe.db.count("Has Role", {"role": item.name})
+        item["references"] = _find_role_references(item.name)
+        item["reference_count"] = len(item["references"])
+    return roles
+
+
+@frappe.whitelist()
+def preview_selected_roles(roles):
+    """Dry-run preview for explicitly selected existing roles."""
+    _require_manager()
+    if isinstance(roles, str):
+        roles = json.loads(roles)
+    if not isinstance(roles, list) or not roles:
+        frappe.throw("Select at least one role.")
+    results = []
+    for role in dict.fromkeys(roles):
+        if not frappe.db.exists("Role", role):
+            results.append({"role": role, "status": "Skipped", "reason": "Role does not exist."})
+            continue
+        refs = _find_role_references(role)
+        users = frappe.db.count("Has Role", {"role": role})
+        if refs or users:
+            results.append({"role": role, "status": "Blocked", "reason": "Role is still in use.",
+                            "assigned_users": users, "references": refs})
+        else:
+            results.append({"role": role, "status": "Ready", "reason": "No user assignments or Link-field references found."})
+    return results
+
+
+@frappe.whitelist()
+def cleanup_selected_roles(roles, confirm: int = 0):
+    """Delete explicitly selected roles after rechecking all known references."""
+    _require_manager()
+    if isinstance(roles, str):
+        roles = json.loads(roles)
+    if not isinstance(roles, list) or not roles or not int(confirm):
+        frappe.throw("Select roles and confirm the cleanup operation.")
+    results = []
+    protected = {"All", "Guest", "Administrator", "Desk User", "System Manager", "Role Cleanup Admin"}
+    for role in dict.fromkeys(roles):
+        if role in protected:
+            results.append({"role": role, "status": "Blocked", "reason": "This is a protected system/admin role."})
+            continue
+        if not frappe.db.exists("Role", role):
+            results.append({"role": role, "status": "Skipped", "reason": "Role does not exist."})
+            continue
+        try:
+            refs = _find_role_references(role)
+            users = frappe.db.count("Has Role", {"role": role})
+            if refs or users:
+                results.append({"role": role, "status": "Blocked", "reason": "Role is still in use.",
+                                "assigned_users": users, "references": refs})
+                _log("manual", role, "Skipped", "Role is still in use.", {"users": users, "references": refs})
+                continue
+            frappe.delete_doc("Role", role, ignore_permissions=True)
+            _log("manual", role, "Deleted", "Role deleted by Role Cleanup Manager.")
+            results.append({"role": role, "status": "Deleted", "reason": "Role deleted successfully."})
+        except Exception:
+            error = frappe.get_traceback()
+            frappe.log_error(title=f"Manual role cleanup failed: {role}", message=error)
+            results.append({"role": role, "status": "Failed", "reason": "Frappe blocked deletion or an error occurred."})
+            _log("manual", role, "Failed", "Frappe blocked deletion or an error occurred.", {"error": error[-2500:]})
+    return results
