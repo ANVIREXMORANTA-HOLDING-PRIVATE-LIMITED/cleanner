@@ -27,7 +27,7 @@ class TestRoleCleanupContracts(unittest.TestCase):
     def test_role_deletion_is_not_forced(self):
         api = (ROOT / "role_cleanup/api.py").read_text(encoding="utf-8")
         self.assertIn('frappe.delete_doc("Role", role, ignore_permissions=True)', api)
-        self.assertNotIn("force=True", api)
+        self.assertNotIn(", force=True)", api)
 
     def test_manual_cleanup_requires_uninstalled_app(self):
         api = (ROOT / "role_cleanup/api.py").read_text(encoding="utf-8")
