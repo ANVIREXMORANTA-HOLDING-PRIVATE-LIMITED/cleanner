@@ -1,3 +1,5 @@
 from frappe.model.document import Document
-class ZohoBooksSyncLog(Document):
+
+
+class RoleCleanupLog(Document):
     pass

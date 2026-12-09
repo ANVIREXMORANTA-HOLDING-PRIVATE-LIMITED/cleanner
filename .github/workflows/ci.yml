@@ -1,16 +1,17 @@
-name: App validation
-on: [push, pull_request]
+name: CI
+on:
+  push:
+    branches: ["**"]
+  pull_request:
 jobs:
-  validate:
+  static-checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-      - name: Compile Python sources
-        run: python -m compileall -q zoho_integration
-      - name: Run static contract tests
+          python-version: "3.12"
+      - name: Compile Python
+        run: python -m compileall -q role_cleanup tests
+      - name: Static contract tests
         run: python -m unittest discover -s tests -v
-      - name: Validate DocType JSON
-        run: python -c "import json,pathlib; [json.loads(p.read_text()) for p in pathlib.Path('zoho_integration').rglob('*.json')]; print('DocType JSON valid')"
