@@ -7,7 +7,7 @@ name = "role_cleanup"
 authors = [{name = "ANVIREXMORANTA HOLDING PRIVATE LIMITED"}]
 description = "Safe cleanup of app-owned orphan roles in Frappe / ERPNext"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 license = {file = "LICENSE"}
 dynamic = ["version"]
 
