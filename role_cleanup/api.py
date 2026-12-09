@@ -87,10 +87,18 @@ def _process(app_name: str, dry_run: bool):
                 _log(app_name, role, "Would Delete", "No Link-field references found.", dry_run=True)
                 results.append({"role": role, "status": "Would Delete", "reason": "No Link-field references found."})
                 continue
-            # Deliberately retain normal Frappe validation; never use force=True.
-            frappe.delete_doc("Role", role, ignore_permissions=True)
-            frappe.delete_doc(OWNERSHIP, record.name, ignore_permissions=True)
-            _log(app_name, role, "Deleted", "Role deleted successfully.")
+            # Remove the registry Link first so Frappe's own link checker does not
+            # treat our ownership row as a reason to block deletion. A savepoint
+            # restores the registry if Role deletion or audit logging fails.
+            savepoint = "role_cleanup_delete"
+            frappe.db.savepoint(savepoint)
+            try:
+                frappe.delete_doc(OWNERSHIP, record.name, ignore_permissions=True)
+                frappe.delete_doc("Role", role, ignore_permissions=True)
+                _log(app_name, role, "Deleted", "Role deleted successfully.")
+            except Exception:
+                frappe.db.rollback(save_point=savepoint)
+                raise
             results.append({"role": role, "status": "Deleted", "reason": "Role deleted successfully."})
         except Exception:
             error = frappe.get_traceback()
